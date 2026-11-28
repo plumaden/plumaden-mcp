@@ -3,7 +3,7 @@
 All notable changes to `plumaden-mcp`. The release workflow refuses to publish a
 version with no dated entry here.
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-11-27
 
 First public release.
 
