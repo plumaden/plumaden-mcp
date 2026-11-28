@@ -23,7 +23,7 @@ classifiers = [
 # agent runtime has pulled in. The floors are the oldest versions CI's `lowest`
 # job passes with; the MCP major is capped because 2.x will be a breaking change.
 dependencies = [
-    "mcp>=1.22,<2",
+    "mcp>=1.22,<3",
     "requests>=2.31",
     "py-algorand-sdk>=2.6",
 ]
