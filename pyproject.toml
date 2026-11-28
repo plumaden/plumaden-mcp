@@ -1,0 +1,90 @@
+[project]
+name = "plumaden-mcp"
+dynamic = ["version"]
+description = "MCP server + Python SDK for Plumaden — browse, buy, and publish content from an AI agent"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Plumaden" }]
+keywords = ["mcp", "model-context-protocol", "plumaden", "algorand", "x402", "publishing"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+
+# Deliberately loose: this package must be co-installable with whatever else an
+# agent runtime has pulled in. The floors are the oldest versions CI's `lowest`
+# job passes with; the MCP major is capped because 2.x will be a breaking change.
+dependencies = [
+    "mcp>=1.22,<2",
+    "requests>=2.31",
+    "py-algorand-sdk>=2.6",
+]
+
+[project.urls]
+Homepage = "https://github.com/plumaden/plumaden-mcp"
+Documentation = "https://qa.plumaden.io/help/connect-claude/"
+Source = "https://github.com/plumaden/plumaden-mcp"
+Issues = "https://github.com/plumaden/plumaden-mcp/issues"
+Changelog = "https://github.com/plumaden/plumaden-mcp/blob/main/CHANGELOG.md"
+
+[project.scripts]
+plumaden-mcp = "plumaden_mcp.server:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0,<10",
+    "pytest-asyncio>=1.0,<2",
+    "responses>=0.25,<1",
+    "mypy>=1.19,<2",
+    "types-requests>=2.31,<3",
+    "ruff>=0.14,<1",
+    "build>=1.2,<2",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/plumaden_mcp/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/plumaden_mcp"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/", "tests/", "README.md", "CHANGELOG.md", "LICENSE", "SECURITY.md"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "unit: fast, no network",
+    "packaging: builds the wheel into a throwaway venv (slow; run with -m packaging)",
+]
+addopts = "-m 'not packaging'"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "C4", "UP"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+packages = ["plumaden_mcp"]
+mypy_path = "src"
+strict_optional = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+check_untyped_defs = true

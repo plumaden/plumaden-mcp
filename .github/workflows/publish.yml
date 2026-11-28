@@ -1,0 +1,115 @@
+name: Publish
+
+# Tag vX.Y.Z (matching plumaden_mcp.__version__) to release:
+#   build + verify -> TestPyPI -> PyPI (the `pypi` environment waits for the owner).
+# A pre-release tag (vX.Y.ZrcN, aN, bN) stops after TestPyPI.
+# Manual dispatch builds and verifies only.
+#
+# Both indexes use trusted publishing (OIDC): no API tokens are stored. The
+# publishers on PyPI and TestPyPI name this repository, this file and the
+# environment, so renaming any of them breaks the release.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.11"
+
+      - name: Tag matches the version, and CHANGELOG.md has an entry
+        id: version
+        run: |
+          version="$(uv run --frozen python -c 'import plumaden_mcp; print(plumaden_mcp.__version__)')"
+          base="$(echo "$version" | sed -E 's/(a|b|rc)[0-9]+$//')"
+          if [ "${GITHUB_EVENT_NAME}" = push ]; then
+            test "${GITHUB_REF_NAME}" = "v${version}" || { echo "tag ${GITHUB_REF_NAME} != v${version}"; exit 1; }
+          fi
+          grep -q "^## ${base} " CHANGELOG.md || { echo "no CHANGELOG.md entry for ${base}"; exit 1; }
+          if [ "$version" = "$base" ]; then
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            if grep -q "^## ${base} — unreleased" CHANGELOG.md; then
+              echo "CHANGELOG.md still says ${base} is unreleased"; exit 1
+            fi
+          else
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - run: uv run --frozen ruff check .
+      - run: uv run --frozen mypy
+      - run: uv run --frozen pytest
+
+      - name: Build sdist and wheel
+        run: uv build --out-dir dist
+
+      - name: Check the distribution metadata
+        run: uvx twine check --strict dist/*
+
+      - name: Test the built wheel in a clean venv (not the checkout)
+        run: |
+          python -m venv "$RUNNER_TEMP/wheel-venv"
+          "$RUNNER_TEMP/wheel-venv/bin/pip" install --quiet dist/*.whl pytest pytest-asyncio responses
+          # A copy of the tests outside the checkout, so `plumaden_mcp` can only
+          # come from the installed wheel.
+          cp -r tests "$RUNNER_TEMP/wheel-tests"
+          cp pyproject.toml "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/wheel-venv/bin/python" -m pytest -q wheel-tests \
+            --deselect wheel-tests/test_packaging_static.py
+          "$RUNNER_TEMP/wheel-venv/bin/python" -c 'import plumaden_mcp, sys; assert "site-packages" in plumaden_mcp.__file__, plumaden_mcp.__file__'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  testpypi:
+    name: Publish to TestPyPI
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: testpypi
+      url: https://test.pypi.org/project/plumaden-mcp/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  pypi:
+    name: Publish to PyPI
+    if: github.event_name == 'push' && needs.build.outputs.prerelease == 'false'
+    needs: [build, testpypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/plumaden-mcp/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
