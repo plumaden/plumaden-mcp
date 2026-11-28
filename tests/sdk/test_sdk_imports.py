@@ -1,5 +1,6 @@
 """Tests for the Plumaden SDK public API surface."""
 
+import re
 from decimal import Decimal
 from unittest.mock import MagicMock
 
@@ -52,7 +53,9 @@ class TestSDKImports:
         from plumaden_mcp.sdk import __version__
 
         assert isinstance(__version__, str)
-        assert __version__ == "0.1.0"
+        # A PEP 440 release or pre-release (0.1.0, 0.1.0rc1). Which version is
+        # pinned in one place, src/plumaden_mcp/__init__.py, not here.
+        assert re.fullmatch(r"\d+\.\d+\.\d+((a|b|rc)\d+)?", __version__)
 
     def test_all_exports_match(self):
         import plumaden_mcp.sdk as sdk
