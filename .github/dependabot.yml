@@ -4,7 +4,20 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # mcp 2.x renames the protocol types' fields (isError -> is_error, ...),
+      # and the package deliberately pins mcp<2. Moving to 2.x is a planned
+      # migration, not a lockfile bump.
+      - dependency-name: mcp
+        update-types: ["version-update:semver-major"]
+    groups:
+      dev-tools:
+        dependency-type: development
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
