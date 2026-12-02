@@ -3,6 +3,37 @@
 All notable changes to `plumaden-mcp`. The release workflow refuses to publish a
 version with no dated entry here.
 
+## 0.1.1 — unreleased
+
+Security and payment-safety fixes from an audit.
+
+- An invalid `PLUMADEN_WALLET_MNEMONIC` no longer writes the phrase to the log:
+  algosdk's error quoted the words, and the server logged it.
+- The balance check counts the account's minimum balance (0.1 ALGO plus 0.1 per
+  opted-in asset), so a payment the chain would reject is refused before it is
+  signed.
+- A server-sent `decimals: 0` is kept, not read as 6; out-of-range decimals are
+  refused.
+- Slugs, handles and ids are percent-encoded as one path segment, so
+  `../users/me` can no longer send a request to another endpoint.
+- `PLUMADEN_NETWORK` accepts any case or the CAIP-2 id and refuses anything
+  else, so the wallet and the network check always agree.
+- A named `PLUMADEN_WALLET_FILE` that is missing is an error instead of a silent
+  fallback; a group- or world-readable one logs a warning.
+- `Retry-After` sleeps are capped at 30 seconds (they could hang a tool call
+  for hours).
+- Writes and payment requests no longer follow redirects. Plain `http` to a
+  host other than localhost is refused unless `PLUMADEN_ALLOW_INSECURE_HTTP=1`.
+- With a wallet but no `PLUMADEN_MAX_AUTO_PAY`, the server warns at startup and
+  tells the agent that only a user-stated `max_price` limits a purchase.
+- `plumaden_edit_post` refuses an invalid `status` or `premium_amount` instead
+  of dropping it and reporting success.
+- The journal no longer `chmod 700`s the home or working directory when a
+  `receipt_file` is placed there.
+- Python 3.14 classifier (CI already tested it); dependabot ignores `mcp` 2.x.
+- README: `PLUMADEN_MAX_SESSION_SPEND` is a lifetime budget, what `~/.plumaden/`
+  holds, and the legacy `plumaden_x402` tool.
+
 ## 0.1.0 — 2026-11-27
 
 First public release.

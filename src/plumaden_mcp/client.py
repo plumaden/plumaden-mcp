@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -275,6 +275,24 @@ class PurchaseResult:
     error_code: str | None = None
 
 
+_PAYMENT_HEADERS = frozenset({"payment-signature", "x-payment"})
+
+# The longest Retry-After the client will sleep for before retrying. The
+# server's hourly throttles can answer Retry-After close to 3600 s, and urllib3
+# honours up to 6 hours by default: one tool call would hang for hours.
+MAX_RETRY_AFTER_SECONDS = 30
+
+
+class _CappedRetry(Retry):
+    """urllib3 Retry that sleeps at most MAX_RETRY_AFTER_SECONDS per Retry-After."""
+
+    def get_retry_after(self, response: Any) -> float | None:
+        retry_after = super().get_retry_after(response)
+        if retry_after is None:
+            return None
+        return min(retry_after, MAX_RETRY_AFTER_SECONDS)
+
+
 class PlumadenClient:
     """
     Client for Plumaden API with x402 payment support.
@@ -363,7 +381,7 @@ class PlumadenClient:
         self.fee_buffer_microalgos = DEFAULT_FEE_BUFFER_MICROALGOS
 
         self.session = requests.Session()
-        retry = Retry(
+        retry = _CappedRetry(
             total=max_retries,
             connect=max_retries,
             read=max_retries,
@@ -580,7 +598,10 @@ class PlumadenClient:
             # ``mkdir(mode=...)`` does not tighten an already-existing directory.
             # Payment state contains bearer receipts and replayable signed bytes,
             # so the directory itself must remain owner-only as well as each file.
-            path.parent.chmod(0o700)
+            # Never a shared directory, though: a receipt_file placed directly
+            # in the home or working directory must not lock that down.
+            if path.parent.resolve() not in {Path.home().resolve(), Path.cwd().resolve()}:
+                path.parent.chmod(0o700)
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
             file_descriptor = os.open(tmp_file, flags, 0o600)
             with os.fdopen(file_descriptor, "w", encoding="utf-8") as handle:
@@ -834,6 +855,19 @@ class PlumadenClient:
         return urljoin(self.base_url, path.lstrip("/"))
 
     @staticmethod
+    def _seg(value: Any) -> str:
+        """One URL path segment from caller input: percent-encoded, never a dot segment.
+
+        Slugs, handles and ids reach the URL from the agent (so, potentially,
+        from prompt-injected content): ``../users/me`` must not turn a DELETE on
+        a post into a request against another endpoint.
+        """
+        text = str(value).strip()
+        if not text or text in {".", ".."}:
+            raise ValueError(f"Invalid identifier: {value!r}")
+        return quote(text, safe="")
+
+    @staticmethod
     def resolve_post_slug(reference: str) -> str:
         """
         Normalize a post reference into a slug.
@@ -872,6 +906,15 @@ class PlumadenClient:
         """Issue an HTTP request with a default timeout and shared retry policy."""
         timeout = kwargs.pop("timeout", self.request_timeout)
         url = self._url(path)
+        # Writes and payments never follow redirects: a 301/302 would turn a
+        # POST into a GET (reporting the wrong response as success) or forward
+        # a signed payment to wherever the redirect points.
+        headers = kwargs.get("headers") or {}
+        carries_payment = any(
+            name.lower() in _PAYMENT_HEADERS for name in getattr(headers, "keys", lambda: [])()
+        )
+        if method.upper() not in {"GET", "HEAD"} or carries_payment:
+            kwargs.setdefault("allow_redirects", False)
         try:
             return self.session.request(method, url, timeout=timeout, **kwargs)
         except requests.RequestException:
@@ -1299,6 +1342,22 @@ class PlumadenClient:
                 )
         return None
 
+    @staticmethod
+    def _parse_decimals(value: Any) -> int:
+        """An asset's decimals from a 402. ``0`` is a real value, not "unset".
+
+        Treating 0 as missing (and defaulting to 6) would make a 0-decimal asset
+        priced at 5 units look like 0.000005, slipping under any cap.
+        """
+        if value is None or value == "":
+            return 6
+        if isinstance(value, bool):
+            raise ValueError(f"invalid asset decimals: {value!r}")
+        decimals = int(value)
+        if not 0 <= decimals <= 19:
+            raise ValueError(f"invalid asset decimals: {value!r}")
+        return decimals
+
     def _parse_payment_requirements(self, data: dict[str, Any]) -> PaymentRequirements:
         """Parse payment requirements from 402 response."""
         req = data.get("paymentRequirements", {})
@@ -1310,7 +1369,7 @@ class PlumadenClient:
             pay_to=req.get("payTo", ""),
             resource=req.get("resource", ""),
             description=req.get("description", ""),
-            decimals=int(req.get("decimals", 6) or 6),
+            decimals=self._parse_decimals(req.get("decimals", 6)),
             asset_id=req.get("assetId"),
             extra=req.get("extra", {}),
         )
@@ -1424,7 +1483,7 @@ class PlumadenClient:
         if receipt_token:
             request_kwargs["headers"] = {"X-Payment-Receipt": receipt_token}
 
-        response = self._request("GET", f"posts/{slug}/", **request_kwargs)
+        response = self._request("GET", f"posts/{self._seg(slug)}/", **request_kwargs)
 
         if response.status_code in (402, 404):
             # Receipt token may be expired/revoked, so drop it if it no longer grants access.
@@ -1454,7 +1513,7 @@ class PlumadenClient:
         """
         slug = self.resolve_post_slug(slug)
         params = {"asset": asset} if asset else None
-        response = self._request("GET", f"x402/requirements/{slug}/", params=params)
+        response = self._request("GET", f"x402/requirements/{self._seg(slug)}/", params=params)
 
         if response.status_code == 404:
             return None
@@ -1569,18 +1628,25 @@ class PlumadenClient:
             wallet = self.wallet
             account_info = wallet.get_account_info()
             algo_balance_microalgos = int(account_info.get("amount", 0))
+            # The account must keep algod's minimum balance (0.1 ALGO plus 0.1
+            # per opted-in asset/app) after paying; the chain rejects a payment
+            # that would dip below it, and a rejected *signed* payment leaves a
+            # pending record behind. So count it before signing.
+            min_balance_microalgos = int(account_info.get("min-balance", 0) or 0)
         except Exception as e:
             return ("balance_check_failed", f"Failed to check wallet balances: {e}")
 
+        reserve = self.fee_buffer_microalgos + min_balance_microalgos
         if requirements.asset_id is None:
-            required_algo = requirements.max_amount_required + self.fee_buffer_microalgos
+            required_algo = requirements.max_amount_required + reserve
             if algo_balance_microalgos < required_algo:
                 have = self._base_units_to_decimal(algo_balance_microalgos, 6)
                 need = self._base_units_to_decimal(required_algo, 6)
                 return (
                     "insufficient_balance",
                     f"Insufficient ALGO balance. Have {have} ALGO, "
-                    f"need {need} ALGO (includes fee buffer).",
+                    f"need {need} ALGO (includes the fee buffer and the account's "
+                    "minimum balance).",
                 )
             return None
 
@@ -1600,13 +1666,14 @@ class PlumadenClient:
                 f"{requirements.asset}, need {need} {requirements.asset}.",
             )
 
-        if algo_balance_microalgos < self.fee_buffer_microalgos:
+        if algo_balance_microalgos < reserve:
             have_algo = self._base_units_to_decimal(algo_balance_microalgos, 6)
-            need_algo = self._base_units_to_decimal(self.fee_buffer_microalgos, 6)
+            need_algo = self._base_units_to_decimal(reserve, 6)
             return (
                 "insufficient_balance",
                 "Insufficient ALGO for transaction fees. "
-                f"Have {have_algo} ALGO, need at least {need_algo} ALGO.",
+                f"Have {have_algo} ALGO, need at least {need_algo} ALGO "
+                "(fee buffer plus the account's minimum balance).",
             )
         return None
 
@@ -1754,7 +1821,7 @@ class PlumadenClient:
         try:
             response = self._request(
                 "GET",
-                f"posts/{slug}/",
+                f"posts/{self._seg(slug)}/",
                 headers={header_name: header_value, "Idempotency-Key": idempotency_key},
                 params={"asset": asset},
             )
@@ -2003,7 +2070,7 @@ class PlumadenClient:
         try:
             response = self._request(
                 "GET",
-                f"posts/{slug}/",
+                f"posts/{self._seg(slug)}/",
                 headers={
                     payment_header_name: str(payment_header_value),
                     "Idempotency-Key": recovery_idempotency_key,
@@ -2065,7 +2132,7 @@ class PlumadenClient:
             idempotency_key = self._manual_checkout_key(post_id, asset)
             response = self._request(
                 "POST",
-                f"posts/{post_id}/unlock-intent/",
+                f"posts/{self._seg(post_id)}/unlock-intent/",
                 json=body,
                 headers={"Idempotency-Key": idempotency_key},
             )
@@ -2125,7 +2192,7 @@ class PlumadenClient:
 
             response = self._request(
                 "GET",
-                f"payment-intents/{intent_id}/",
+                f"payment-intents/{self._seg(intent_id)}/",
                 headers=headers or None,
             )
             response.raise_for_status()
@@ -2159,7 +2226,7 @@ class PlumadenClient:
 
             response = self._request(
                 "POST",
-                f"payment-intents/{intent_id}/verify/",
+                f"payment-intents/{self._seg(intent_id)}/verify/",
                 headers=headers or None,
             )
             if response.status_code == 429:
@@ -2373,7 +2440,7 @@ class PlumadenClient:
         if not body:
             return {"error": "No fields to update"}
         try:
-            response = self._request("PATCH", f"posts/{slug}/", json=body)
+            response = self._request("PATCH", f"posts/{self._seg(slug)}/", json=body)
             if response.status_code in (200, 201):
                 return response.json()
             try:
@@ -2390,7 +2457,7 @@ class PlumadenClient:
             return {"error": "API token required to delete posts"}
         slug = self.resolve_post_slug(slug)
         try:
-            response = self._request("DELETE", f"posts/{slug}/")
+            response = self._request("DELETE", f"posts/{self._seg(slug)}/")
             if response.status_code == 204:
                 return {"deleted": True, "slug": slug}
             if response.status_code == 200:
@@ -2469,7 +2536,7 @@ class PlumadenClient:
 
     def get_tribe(self, slug: str) -> dict[str, Any] | None:
         """Get tribe detail by slug."""
-        return self.api_get(f"tribes/{slug}/")
+        return self.api_get(f"tribes/{self._seg(slug)}/")
 
     def get_tribe_posts(
         self,
@@ -2478,14 +2545,16 @@ class PlumadenClient:
         page_size: int = 20,
     ) -> dict[str, Any] | None:
         """Get posts published to a tribe."""
-        return self.api_get(f"tribes/{slug}/posts/", params={"page": page, "page_size": page_size})
+        return self.api_get(
+            f"tribes/{self._seg(slug)}/posts/", params={"page": page, "page_size": page_size}
+        )
 
     def join_tribe(self, slug: str) -> dict[str, Any] | None:
         """Join a tribe (requires API token)."""
         if not self.api_token:
             return {"error": "API token required to join tribes"}
         try:
-            response = self._request("POST", f"tribes/{slug}/join/")
+            response = self._request("POST", f"tribes/{self._seg(slug)}/join/")
             if response.status_code in (200, 201, 202):
                 return response.json()
             try:
@@ -2506,7 +2575,7 @@ class PlumadenClient:
             return {"error": "API token required to subscribe to tribes"}
         body = {"asset": asset} if asset else {}
         try:
-            response = self._request("POST", f"tribes/{slug}/subscribe/", json=body)
+            response = self._request("POST", f"tribes/{self._seg(slug)}/subscribe/", json=body)
             data = response.json()
             if response.status_code == 201:
                 intent_id = data.get("intent_id")
@@ -2611,7 +2680,7 @@ class PlumadenClient:
             max_amount_required=base_units,
             asset=asset,
             pay_to=str(payment_info.get("address") or ""),
-            resource=self._url(f"tribes/{slug}/subscribe/"),
+            resource=self._url(f"tribes/{self._seg(slug)}/subscribe/"),
             description=f"Subscription to Tribe {slug}",
             decimals=decimals,
             asset_id=asset_id,
@@ -2692,7 +2761,7 @@ class PlumadenClient:
         if receipt_token:
             body["receipt_token"] = receipt_token
         try:
-            response = self._request("POST", f"posts/{slug}/rate/", json=body)
+            response = self._request("POST", f"posts/{self._seg(slug)}/rate/", json=body)
             if response.status_code in (200, 201):
                 return response.json()
             try:
@@ -2785,14 +2854,14 @@ class PlumadenClient:
 
     def get_user(self, handle: str) -> dict[str, Any] | None:
         """Get user profile by handle."""
-        return self.api_get(f"users/{handle}/")
+        return self.api_get(f"users/{self._seg(handle)}/")
 
     def follow_user(self, handle: str) -> dict[str, Any] | None:
         """Follow a user (requires API token)."""
         if not self.api_token:
             return {"error": "API token required to follow users"}
         try:
-            response = self._request("POST", f"users/{handle}/follow/")
+            response = self._request("POST", f"users/{self._seg(handle)}/follow/")
             if response.status_code in (200, 201):
                 return response.json()
             try:
@@ -2808,7 +2877,7 @@ class PlumadenClient:
         if not self.api_token:
             return {"error": "API token required to unfollow users"}
         try:
-            response = self._request("POST", f"users/{handle}/unfollow/")
+            response = self._request("POST", f"users/{self._seg(handle)}/unfollow/")
             if response.status_code in (200, 201):
                 return response.json()
             try:
