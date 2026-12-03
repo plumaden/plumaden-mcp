@@ -15,13 +15,15 @@ classifiers = [
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Libraries :: Python Modules",
     "Typing :: Typed",
 ]
 
 # Deliberately loose: this package must be co-installable with whatever else an
 # agent runtime has pulled in. The floors are the oldest versions CI's `lowest`
-# job passes with; the MCP major is capped because 2.x will be a breaking change.
+# job passes with; the MCP major is capped because 2.x is a breaking change (its
+# types renamed camelCase fields such as isError/inputSchema to snake_case).
 dependencies = [
     "mcp>=1.22,<2",
     "requests>=2.31",

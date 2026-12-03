@@ -13,6 +13,7 @@ from decimal import Decimal
 from html import unescape
 from html.parser import HTMLParser
 from typing import Any
+from urllib.parse import urlparse
 
 from mcp.server import Server
 from mcp.server.lowlevel.helper_types import ReadResourceContents
@@ -410,6 +411,30 @@ def _html_to_text(content_html: str) -> str:
         return content_html or ""
 
 
+DEFAULT_API_URL = "http://localhost:8000/api/v1/"
+_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+def _check_base_url(base_url: str) -> None:
+    """Refuse plain http to a remote host: the API token would travel in cleartext,
+    and anyone on the path could answer with a 402 that pays their own address.
+
+    ``PLUMADEN_ALLOW_INSECURE_HTTP=1`` overrides this (a trusted LAN dev server).
+    """
+    parsed = urlparse(base_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError(f"PLUMADEN_API_URL must be an http(s) URL, got {base_url!r}")
+    if parsed.scheme == "https" or parsed.hostname in _LOOPBACK_HOSTS:
+        return
+    if _to_bool(os.environ.get("PLUMADEN_ALLOW_INSECURE_HTTP"), default=False):
+        logger.warning("Using plain http to %s: the API token is sent unencrypted", parsed.hostname)
+        return
+    raise ValueError(
+        f"Refusing plain http to {parsed.hostname}: use https, "
+        "or set PLUMADEN_ALLOW_INSECURE_HTTP=1 for a trusted development server"
+    )
+
+
 def create_server(
     base_url: str | None = None,
     api_token: str | None = None,
@@ -437,7 +462,8 @@ def create_server(
             rather than silently starting the server uncapped.
     """
     # Load config from environment if not provided
-    base_url = base_url or os.environ.get("PLUMADEN_API_URL", "http://localhost:8000/api/v1/")
+    base_url = base_url or os.environ.get("PLUMADEN_API_URL") or DEFAULT_API_URL
+    _check_base_url(base_url)
     api_token = api_token or os.environ.get("PLUMADEN_API_TOKEN")
 
     if max_auto_pay is None:
@@ -488,6 +514,15 @@ def create_server(
             cap_lines.append(
                 f"- Auto-pay cap per purchase: {caps_text}. A max_price argument "
                 "can tighten this cap but never raise it."
+            )
+        else:
+            logger.warning(
+                "A wallet is loaded but PLUMADEN_MAX_AUTO_PAY is not set: the agent's own "
+                "max_price is the only per-purchase limit. Set PLUMADEN_MAX_AUTO_PAY."
+            )
+            cap_lines.append(
+                "- No operator auto-pay cap is configured: only buy when the user has "
+                "stated the most they will pay, and pass that as max_price."
             )
         if client.max_session_spend_by_asset is not None:
             budget_text = ", ".join(
@@ -3002,11 +3037,23 @@ async def handle_edit_post(client: PlumadenClient, arguments: dict[str, Any]) ->
     if "suppress_notifications" in arguments:
         fields["suppress_notifications"] = _to_bool(arguments["suppress_notifications"])
     if "premium_amount" in arguments:
-        fields["premium_amount"] = _to_decimal(arguments["premium_amount"])
+        raw_amount = arguments["premium_amount"]
+        amount = _to_decimal(raw_amount)
+        if raw_amount is not None and amount is None:
+            # Dropping it silently would report "updated" without the change.
+            return _error(
+                f"Invalid premium_amount {raw_amount!r}: pass a number such as 0.5",
+                data={"action": "edit_post", "slug": slug, "error": "invalid_premium_amount"},
+            )
+        fields["premium_amount"] = amount
     if "status" in arguments:
         status = arguments["status"]
-        if status in ("draft", "published", "delisted"):
-            fields["status"] = status
+        if status not in ("draft", "published", "delisted"):
+            return _error(
+                f"Invalid status {status!r}: use draft, published or delisted",
+                data={"action": "edit_post", "slug": slug, "error": "invalid_status"},
+            )
+        fields["status"] = status
 
     if not fields:
         return _error(

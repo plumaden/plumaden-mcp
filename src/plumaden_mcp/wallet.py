@@ -31,6 +31,22 @@ ALGORAND_MAINNET_CAIP2 = "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8="
 ALGORAND_TESTNET_CAIP2 = "algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI="
 
 
+def normalize_network(network: str | None) -> str:
+    """``"testnet"`` or ``"mainnet"`` from a name or CAIP-2 id; anything else raises.
+
+    The wallet picks its algod node from this value and the client compares it
+    with a 402's network, so both must agree on one spelling: ``Mainnet`` or the
+    CAIP-2 mainnet id must not sign with testnet parameters.
+    """
+    value = str(network or "testnet").strip()
+    lowered = value.lower()
+    if lowered in {"mainnet", ALGORAND_MAINNET_CAIP2.lower()}:
+        return "mainnet"
+    if lowered in {"testnet", ALGORAND_TESTNET_CAIP2.lower()}:
+        return "testnet"
+    raise ValueError(f"Unsupported Algorand network {value!r}: use 'testnet' or 'mainnet'")
+
+
 def _legacy_network_to_caip2(network: str) -> str:
     return ALGORAND_MAINNET_CAIP2 if network == "mainnet" else ALGORAND_TESTNET_CAIP2
 
@@ -110,7 +126,7 @@ class AlgorandWallet:
                 "py-algorand-sdk is required. Install with: pip install py-algorand-sdk"
             )
 
-        self.network = network
+        self.network = normalize_network(network)
         self._private_key: str | None = None
         self._address: str | None = None
         self._algod_client: algod.AlgodClient | None = None
@@ -118,7 +134,14 @@ class AlgorandWallet:
         # Load mnemonic
         mnemonic_str = self._load_mnemonic(mnemonic_phrase, mnemonic_file)
         if mnemonic_str:
-            self._private_key = mnemonic.to_private_key(mnemonic_str)
+            try:
+                self._private_key = mnemonic.to_private_key(mnemonic_str)
+            except Exception:
+                # algosdk's errors can quote the phrase (e.g. the word list),
+                # and callers log the message: never let the mnemonic reach it.
+                raise ValueError(
+                    "Invalid wallet mnemonic: expected 25 words from the Algorand word list"
+                ) from None
             self._address = account.address_from_private_key(self._private_key)
 
     def _load_mnemonic(
@@ -133,10 +156,17 @@ class AlgorandWallet:
 
         if mnemonic_file:
             path = Path(mnemonic_file).expanduser()
-            if path.exists():
-                return path.read_text().strip()
-            else:
-                logger.warning("Mnemonic file not found: %s", mnemonic_file)
+            if not path.exists():
+                # A named key file that is missing is a misconfiguration; falling
+                # back to another source would hide which wallet is in use.
+                raise FileNotFoundError(f"Mnemonic file not found: {mnemonic_file}")
+            if os.name == "posix" and path.stat().st_mode & 0o077:
+                logger.warning(
+                    "Mnemonic file %s is readable by other users; run: chmod 600 %s",
+                    mnemonic_file,
+                    mnemonic_file,
+                )
+            return path.read_text().strip()
 
         # Check environment variable
         env_mnemonic = os.environ.get("PLUMADEN_WALLET_MNEMONIC")

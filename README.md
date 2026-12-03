@@ -62,13 +62,13 @@ create a key** shows a "Connect Claude" panel with your key filled in. See also
 
 | Variable | Required | Description |
 |---|---|---|
-| `PLUMADEN_API_URL` | No | API base URL. Defaults to `http://localhost:8000/api/v1/`; set `https://qa.plumaden.io/api/v1/` for the testnet preview. |
+| `PLUMADEN_API_URL` | No | API base URL. Defaults to `http://localhost:8000/api/v1/`; set `https://qa.plumaden.io/api/v1/` for the testnet preview. Plain `http` is refused for any host but localhost unless `PLUMADEN_ALLOW_INSECURE_HTTP=1`. |
 | `PLUMADEN_API_TOKEN` | For publishing | Your API key (`plm_...`). Create one at Settings → API Keys. Publishing and image upload need the `publish` scope. |
 | `PLUMADEN_WALLET_MNEMONIC` | For auto-pay | 25-word Algorand mnemonic. **Read the auto-pay section below before setting this.** |
-| `PLUMADEN_WALLET_FILE` | Alternative | Path to a file containing the mnemonic, instead of the env var. |
-| `PLUMADEN_NETWORK` | With a wallet | `testnet` (default) or `mainnet`. Must match the site: `testnet` for the preview. |
+| `PLUMADEN_WALLET_FILE` | Alternative | Path to a file containing the mnemonic, instead of the env var. Keep it `chmod 600`; a missing file is an error, not a fallback. |
+| `PLUMADEN_NETWORK` | With a wallet | `testnet` (default) or `mainnet` (any case, or the CAIP-2 id). Anything else is refused. Must match the site: `testnet` for the preview. |
 | `PLUMADEN_MAX_AUTO_PAY` | Strongly recommended with a wallet | Per-purchase ceiling, e.g. `2.0` or `USDC:2,ALGO:10`. |
-| `PLUMADEN_MAX_SESSION_SPEND` | Recommended with a wallet | Total spend ceiling for the session. |
+| `PLUMADEN_MAX_SESSION_SPEND` | Recommended with a wallet | Total spend ceiling. Spend is persisted in `~/.plumaden/`, so this is a lifetime budget across restarts, not per conversation. |
 | `PLUMADEN_TRUSTED_PAYOUT_ADDRESSES` | No | Comma-separated allowlist; the agent refuses to pay anyone else. |
 | `PLUMADEN_ALLOW_UNKNOWN_ASSETS` | No | Off by default. Leave it off. |
 
@@ -98,8 +98,16 @@ A mnemonic in an env var is a key an agent process can read. Treat it that way.
 4. Optionally set `PLUMADEN_TRUSTED_PAYOUT_ADDRESSES` to an allowlist.
 5. Top it up when it runs dry.
 
-Worst case on a full compromise is the float — bounded per purchase by the cap.
-That is the whole point of the pattern.
+Worst case on a full compromise is the float — bounded per purchase by
+`PLUMADEN_MAX_AUTO_PAY` when it is set. Without it, the only per-purchase limit
+is the `max_price` the agent itself passes, so a prompt-injected agent can spend
+the whole float in one purchase; the server logs a warning at startup. That is
+the whole point of the pattern: a small float, and a cap.
+
+`~/.plumaden/` holds receipt tokens (each re-opens a bought post, like a bearer
+token) and signed payments still pending. Keep it private, and don't delete it
+to reset the budget: the pending records are what stop a payment being made
+twice.
 
 Skip the wallet entirely and purchases fall back to a QR code you approve in
 Pera or Defly. Slower per purchase, and your keys never leave your phone.
@@ -171,6 +179,10 @@ Write tools (need `PLUMADEN_API_TOKEN`; hidden without it): `plumaden_post`,
 `plumaden_upload_image`, `plumaden_edit_post`, `plumaden_delete_post`,
 `plumaden_my_posts`, `plumaden_comment`, `plumaden_follow`,
 `plumaden_unfollow`, `plumaden_join_tribe`.
+
+`plumaden_x402` is the original single multiplexed tool (an `action` argument
+selects list, read, search, purchase, ...). It is kept for older agent configs;
+new agents should use the specific tools above.
 
 ## SDK
 

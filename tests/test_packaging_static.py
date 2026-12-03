@@ -98,3 +98,20 @@ def test_version_has_one_source():
     from plumaden_mcp import sdk
 
     assert sdk.__version__ is plumaden_mcp.__version__
+
+
+def test_python_classifiers_match_the_ci_matrix():
+    """Every Python version CI tests is advertised on PyPI, and nothing more."""
+    import re
+
+    pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    advertised = {
+        c.rsplit(" :: ", 1)[1]
+        for c in pyproject["project"]["classifiers"]
+        if re.fullmatch(r"Programming Language :: Python :: 3\.\d+", c)
+    }
+    ci = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    matrix = re.search(r"python:\s*\[([^\]]*)\]", ci)
+    assert matrix, "ci.yml has no python matrix"
+    tested = {v.strip().strip("\"'") for v in matrix.group(1).split(",")}
+    assert advertised == tested

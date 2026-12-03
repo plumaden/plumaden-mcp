@@ -8,8 +8,10 @@ Usage::
     from plumaden_mcp.sdk import PlumadenClient, AlgorandWallet
 
     client = PlumadenClient(
-        base_url="https://plumaden.io/api/v1/",
-        wallet=AlgorandWallet(mnemonic_phrase="your 25-word mnemonic"),
+        base_url="https://qa.plumaden.io/api/v1/",  # the testnet preview
+        # network must match the site: "testnet" for qa.plumaden.io,
+        # "mainnet" for plumaden.io.
+        wallet=AlgorandWallet(mnemonic_phrase="your 25-word mnemonic", network="testnet"),
         max_auto_pay=Decimal("5.0"),
     )
 
