@@ -74,7 +74,7 @@ jobs:
             --deselect wheel-tests/test_packaging_static.py
           "$RUNNER_TEMP/wheel-venv/bin/python" -c 'import plumaden_mcp, sys; assert "site-packages" in plumaden_mcp.__file__, plumaden_mcp.__file__'
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
