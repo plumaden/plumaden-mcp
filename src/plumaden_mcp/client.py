@@ -7,6 +7,7 @@ handling when encountering 402 responses.
 
 import base64
 import binascii
+import ipaddress
 import json
 import logging
 import os
@@ -275,12 +276,49 @@ class PurchaseResult:
     error_code: str | None = None
 
 
-_PAYMENT_HEADERS = frozenset({"payment-signature", "x-payment"})
+# Headers that carry a signed payment or a bearer credential for paid content.
+# A request carrying one never follows a redirect: requests strips only
+# Authorization on a cross-host redirect and forwards custom headers verbatim.
+_PAYMENT_HEADERS = frozenset(
+    {"payment-signature", "x-payment", "x-payment-receipt", "x-payment-intent-token"}
+)
 
 # The longest Retry-After the client will sleep for before retrying. The
 # server's hourly throttles can answer Retry-After close to 3600 s, and urllib3
 # honours up to 6 hours by default: one tool call would hang for hours.
 MAX_RETRY_AFTER_SECONDS = 30
+
+
+def _is_loopback_host(hostname: str) -> bool:
+    if hostname == "localhost" or hostname.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(hostname).is_loopback
+    except ValueError:
+        return False
+
+
+def check_base_url(base_url: str) -> None:
+    """Refuse plain http to a remote host: the API token would travel in cleartext,
+    and anyone on the path could answer with a 402 that pays their own address.
+
+    Loopback hosts (localhost, ``*.localhost``, 127.0.0.0/8, ::1) are allowed.
+    ``PLUMADEN_ALLOW_INSECURE_HTTP=1`` overrides this for a trusted development
+    server, e.g. ``host.docker.internal`` from a container.
+    """
+    parsed = urlparse(base_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError(f"Plumaden API URL must be an http(s) URL, got {base_url!r}")
+    if parsed.scheme == "https" or _is_loopback_host(parsed.hostname):
+        return
+    allow = os.environ.get("PLUMADEN_ALLOW_INSECURE_HTTP", "").strip().lower()
+    if allow in {"1", "true", "yes", "on"}:
+        logger.warning("Using plain http to %s: the API token is sent unencrypted", parsed.hostname)
+        return
+    raise ValueError(
+        f"Refusing plain http to {parsed.hostname}: use https, "
+        "or set PLUMADEN_ALLOW_INSECURE_HTTP=1 for a trusted development server"
+    )
 
 
 class _CappedRetry(Retry):
@@ -361,6 +399,7 @@ class PlumadenClient:
                 f"protocol_version must be 'legacy' or 'avm_v2', got {protocol_version!r}"
             )
 
+        check_base_url(base_url)
         self.base_url = base_url.rstrip("/") + "/"
         self.wallet = wallet
         self.api_token = api_token
@@ -594,13 +633,15 @@ class PlumadenClient:
             f".{path.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex}.tmp"
         )
         try:
+            created = not path.parent.exists()
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            # ``mkdir(mode=...)`` does not tighten an already-existing directory.
             # Payment state contains bearer receipts and replayable signed bytes,
-            # so the directory itself must remain owner-only as well as each file.
-            # Never a shared directory, though: a receipt_file placed directly
-            # in the home or working directory must not lock that down.
-            if path.parent.resolve() not in {Path.home().resolve(), Path.cwd().resolve()}:
+            # so a directory this package owns must be owner-only as well as each
+            # file. ``mkdir(mode=...)`` does not tighten an existing directory, so
+            # the default ``~/.plumaden`` is tightened explicitly. A directory the
+            # user chose and already had (home, a project, /tmp) is left alone.
+            default_dir = Path(DEFAULT_RECEIPT_FILE).expanduser().parent
+            if created or path.parent.resolve() == default_dir.resolve():
                 path.parent.chmod(0o700)
             flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
             file_descriptor = os.open(tmp_file, flags, 0o600)

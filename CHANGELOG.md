@@ -18,18 +18,21 @@ Security and payment-safety fixes from an audit.
   `../users/me` can no longer send a request to another endpoint.
 - `PLUMADEN_NETWORK` accepts any case or the CAIP-2 id and refuses anything
   else, so the wallet and the network check always agree.
-- A named `PLUMADEN_WALLET_FILE` that is missing is an error instead of a silent
-  fallback; a group- or world-readable one logs a warning.
+- A named `PLUMADEN_WALLET_FILE` that is missing no longer falls back silently
+  to `PLUMADEN_WALLET_MNEMONIC`: the server starts with no wallet and logs a
+  warning. A group- or world-readable one logs a warning.
 - `Retry-After` sleeps are capped at 30 seconds (they could hang a tool call
   for hours).
-- Writes and payment requests no longer follow redirects. Plain `http` to a
-  host other than localhost is refused unless `PLUMADEN_ALLOW_INSECURE_HTTP=1`.
+- Writes, payment requests and requests carrying a receipt or intent token no
+  longer follow redirects. Plain `http` to a non-loopback host is refused, by
+  the server and the SDK client alike, unless `PLUMADEN_ALLOW_INSECURE_HTTP=1`.
 - With a wallet but no `PLUMADEN_MAX_AUTO_PAY`, the server warns at startup and
   tells the agent that only a user-stated `max_price` limits a purchase.
 - `plumaden_edit_post` refuses an invalid `status` or `premium_amount` instead
   of dropping it and reporting success.
-- The journal no longer `chmod 700`s the home or working directory when a
-  `receipt_file` is placed there.
+- The journal only tightens a directory it creates (or the default
+  `~/.plumaden`), never one the user already had, such as the home directory,
+  a project or `/tmp`.
 - Python 3.14 classifier (CI already tested it); dependabot ignores `mcp` 2.x.
 - README: `PLUMADEN_MAX_SESSION_SPEND` is a lifetime budget, what `~/.plumaden/`
   holds, and the legacy `plumaden_x402` tool.

@@ -62,10 +62,10 @@ create a key** shows a "Connect Claude" panel with your key filled in. See also
 
 | Variable | Required | Description |
 |---|---|---|
-| `PLUMADEN_API_URL` | No | API base URL. Defaults to `http://localhost:8000/api/v1/`; set `https://qa.plumaden.io/api/v1/` for the testnet preview. Plain `http` is refused for any host but localhost unless `PLUMADEN_ALLOW_INSECURE_HTTP=1`. |
+| `PLUMADEN_API_URL` | No | API base URL. Defaults to `http://localhost:8000/api/v1/`; set `https://qa.plumaden.io/api/v1/` for the testnet preview. Plain `http` is refused for anything but a loopback host (localhost, `*.localhost`, 127.0.0.0/8, ::1) unless `PLUMADEN_ALLOW_INSECURE_HTTP=1` — set that for e.g. `http://host.docker.internal:8000` from a container. |
 | `PLUMADEN_API_TOKEN` | For publishing | Your API key (`plm_...`). Create one at Settings → API Keys. Publishing and image upload need the `publish` scope. |
 | `PLUMADEN_WALLET_MNEMONIC` | For auto-pay | 25-word Algorand mnemonic. **Read the auto-pay section below before setting this.** |
-| `PLUMADEN_WALLET_FILE` | Alternative | Path to a file containing the mnemonic, instead of the env var. Keep it `chmod 600`; a missing file is an error, not a fallback. |
+| `PLUMADEN_WALLET_FILE` | Alternative | Path to a file containing the mnemonic, instead of the env var. Keep it `chmod 600`. If the file is missing the server never falls back to `PLUMADEN_WALLET_MNEMONIC`: it starts with no wallet (purchases return a QR code) and logs a warning. |
 | `PLUMADEN_NETWORK` | With a wallet | `testnet` (default) or `mainnet` (any case, or the CAIP-2 id). Anything else is refused. Must match the site: `testnet` for the preview. |
 | `PLUMADEN_MAX_AUTO_PAY` | Strongly recommended with a wallet | Per-purchase ceiling, e.g. `2.0` or `USDC:2,ALGO:10`. |
 | `PLUMADEN_MAX_SESSION_SPEND` | Recommended with a wallet | Total spend ceiling. Spend is persisted in `~/.plumaden/`, so this is a lifetime budget across restarts, not per conversation. |
