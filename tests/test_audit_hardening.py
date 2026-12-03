@@ -61,6 +61,7 @@ class TestMnemonicNeverLeaks:
         env = {"PLUMADEN_WALLET_MNEMONIC": BAD_MNEMONIC}
         with patch.dict(os.environ, env, clear=True), caplog.at_level(logging.DEBUG):
             create_server(base_url=BASE)
+        assert "Failed to create wallet" in caplog.text  # the capture saw the log
         assert "notaword" not in caplog.text
         assert "abandon" not in caplog.text
 
@@ -199,9 +200,33 @@ class TestHttpHygiene:
         assert response.status_code == 302
         assert len(responses.calls) == 1
 
+    @pytest.mark.parametrize("header", ["X-Payment-Receipt", "X-Payment-Intent-Token"])
+    @responses.activate
+    def test_bearer_credentials_do_not_follow_redirects(self, client, header):
+        responses.add(
+            responses.GET,
+            f"{BASE}posts/p/",
+            status=302,
+            headers={"Location": "https://elsewhere.example/steal"},
+        )
+        response = client._request("GET", "posts/p/", headers={header: "tok"})
+        assert response.status_code == 302
+        assert len(responses.calls) == 1
+
+    def test_the_sdk_client_refuses_plain_http_too(self):
+        with patch.dict(os.environ, {}, clear=True), pytest.raises(ValueError, match="https"):
+            PlumadenClient(base_url="http://plumaden.example/api/v1/", receipt_file=None)
+
     @pytest.mark.parametrize(
         "url",
-        ["https://qa.plumaden.io/api/v1/", "http://localhost:8000/api/v1/", "http://127.0.0.1/"],
+        [
+            "https://qa.plumaden.io/api/v1/",
+            "http://localhost:8000/api/v1/",
+            "http://127.0.0.1/",
+            "http://127.0.0.2:8000/",
+            "http://[::1]:8000/",
+            "http://plumaden.localhost:8000/",
+        ],
     )
     def test_https_and_loopback_are_accepted(self, url):
         _check_base_url(url)
@@ -231,11 +256,27 @@ class TestJournalDirectory:
         assert tmp_path.stat().st_mode & 0o777 == 0o755
 
     @pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
-    def test_a_dedicated_directory_is_tightened(self, tmp_path):
-        state = tmp_path / "state"
-        state.mkdir(mode=0o755)
-        PlumadenClient._atomic_write_json(state / "receipts.json", {})
-        assert state.stat().st_mode & 0o777 == 0o700
+    def test_a_directory_it_creates_is_owner_only(self, tmp_path):
+        PlumadenClient._atomic_write_json(tmp_path / "state" / "receipts.json", {})
+        assert (tmp_path / "state").stat().st_mode & 0o777 == 0o700
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+    def test_an_existing_directory_is_left_alone_but_files_are_private(self, tmp_path):
+        shared = tmp_path / "shared"
+        shared.mkdir(mode=0o755)
+        shared.chmod(0o755)
+        PlumadenClient._atomic_write_json(shared / "receipts.json", {})
+        assert shared.stat().st_mode & 0o777 == 0o755
+        assert (shared / "receipts.json").stat().st_mode & 0o777 == 0o600
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+    def test_the_default_state_directory_is_tightened(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("HOME", str(tmp_path))
+        default_dir = tmp_path / ".plumaden"
+        default_dir.mkdir(mode=0o755)
+        default_dir.chmod(0o755)
+        PlumadenClient._atomic_write_json(default_dir / "receipts.json", {})
+        assert default_dir.stat().st_mode & 0o777 == 0o700
 
 
 class TestEditPostValidation:

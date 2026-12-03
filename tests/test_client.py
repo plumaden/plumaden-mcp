@@ -2491,9 +2491,7 @@ def test_atomic_state_temp_file_is_created_owner_only(tmp_path):
     import os
     import stat
 
-    state_dir = tmp_path / "state"
-    state_dir.mkdir(mode=0o755)
-    state_dir.chmod(0o755)
+    state_dir = tmp_path / "state"  # created by the write, so made owner-only
     target = state_dir / "payment_journal.json"
     real_open = os.open
     create_modes = []

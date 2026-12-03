@@ -13,7 +13,6 @@ from decimal import Decimal
 from html import unescape
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import urlparse
 
 from mcp.server import Server
 from mcp.server.lowlevel.helper_types import ReadResourceContents
@@ -36,6 +35,7 @@ from .client import (
     PlumadenClient,
     PostDetail,
     PostSummary,
+    check_base_url,
     sniff_image_mime,
 )
 from .wallet import AlgorandWallet, create_wallet_from_env
@@ -412,27 +412,9 @@ def _html_to_text(content_html: str) -> str:
 
 
 DEFAULT_API_URL = "http://localhost:8000/api/v1/"
-_LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
-
-
-def _check_base_url(base_url: str) -> None:
-    """Refuse plain http to a remote host: the API token would travel in cleartext,
-    and anyone on the path could answer with a 402 that pays their own address.
-
-    ``PLUMADEN_ALLOW_INSECURE_HTTP=1`` overrides this (a trusted LAN dev server).
-    """
-    parsed = urlparse(base_url)
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError(f"PLUMADEN_API_URL must be an http(s) URL, got {base_url!r}")
-    if parsed.scheme == "https" or parsed.hostname in _LOOPBACK_HOSTS:
-        return
-    if _to_bool(os.environ.get("PLUMADEN_ALLOW_INSECURE_HTTP"), default=False):
-        logger.warning("Using plain http to %s: the API token is sent unencrypted", parsed.hostname)
-        return
-    raise ValueError(
-        f"Refusing plain http to {parsed.hostname}: use https, "
-        "or set PLUMADEN_ALLOW_INSECURE_HTTP=1 for a trusted development server"
-    )
+# The check lives in the client so SDK users get it too; kept here under its
+# old name for callers that imported it.
+_check_base_url = check_base_url
 
 
 def create_server(
@@ -463,7 +445,7 @@ def create_server(
     """
     # Load config from environment if not provided
     base_url = base_url or os.environ.get("PLUMADEN_API_URL") or DEFAULT_API_URL
-    _check_base_url(base_url)
+    check_base_url(base_url)
     api_token = api_token or os.environ.get("PLUMADEN_API_TOKEN")
 
     if max_auto_pay is None:
