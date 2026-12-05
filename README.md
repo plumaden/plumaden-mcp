@@ -6,7 +6,9 @@ search, read, buy, and publish content conversationally.
 
 Plumaden is in a public testnet preview at [qa.plumaden.io](https://qa.plumaden.io).
 Payments there use Algorand testnet funds, which have no value, so the examples
-below point at it.
+below point at it. Reading and buying need no account; an account, which an API
+key needs, takes an invite code during the preview (see the
+[testnet guide](https://qa.plumaden.io/help/testnet-preview/)).
 
 ## Quickstart
 
@@ -63,7 +65,7 @@ create a key** shows a "Connect Claude" panel with your key filled in. See also
 | Variable | Required | Description |
 |---|---|---|
 | `PLUMADEN_API_URL` | No | API base URL. Defaults to `http://localhost:8000/api/v1/`; set `https://qa.plumaden.io/api/v1/` for the testnet preview. Plain `http` is refused for anything but a loopback host (localhost, `*.localhost`, 127.0.0.0/8, ::1) unless `PLUMADEN_ALLOW_INSECURE_HTTP=1` — set that for e.g. `http://host.docker.internal:8000` from a container. |
-| `PLUMADEN_API_TOKEN` | For publishing | Your API key (`plm_...`). Create one at Settings → API Keys. Publishing and image upload need the `publish` scope. |
+| `PLUMADEN_API_TOKEN` | For publishing | Your API key (`plm_...`). Create one at Settings → API Keys. Publishing and image upload need the `publish` scope; commenting, following and joining a tribe need `social`. |
 | `PLUMADEN_WALLET_MNEMONIC` | For auto-pay | 25-word Algorand mnemonic. **Read the auto-pay section below before setting this.** |
 | `PLUMADEN_WALLET_FILE` | Alternative | Path to a file containing the mnemonic, instead of the env var. Keep it `chmod 600`. If the file is missing the server never falls back to `PLUMADEN_WALLET_MNEMONIC`: it starts with no wallet (purchases return a QR code) and logs a warning. |
 | `PLUMADEN_NETWORK` | With a wallet | `testnet` (default) or `mainnet` (any case, or the CAIP-2 id). Anything else is refused. Must match the site: `testnet` for the preview. |

@@ -3,7 +3,7 @@
 All notable changes to `plumaden-mcp`. The release workflow refuses to publish a
 version with no dated entry here.
 
-## 0.1.1 — 2026-12-03
+## 0.1.1 — unreleased
 
 Security and payment-safety fixes from an audit.
 
