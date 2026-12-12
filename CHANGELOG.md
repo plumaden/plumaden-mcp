@@ -3,7 +3,7 @@
 All notable changes to `plumaden-mcp`. The release workflow refuses to publish a
 version with no dated entry here.
 
-## 0.1.2 — unreleased
+## 0.1.2 — 2026-12-12
 
 - Auto-pay sends the standard x402 v2 `PAYMENT-SIGNATURE` header by default
   (`protocol_version="avm_v2"`). The signed transaction and its resource-binding
