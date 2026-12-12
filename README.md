@@ -73,6 +73,7 @@ create a key** shows a "Connect Claude" panel with your key filled in. See also
 | `PLUMADEN_MAX_SESSION_SPEND` | Recommended with a wallet | Total spend ceiling. Spend is persisted in `~/.plumaden/`, so this is a lifetime budget across restarts, not per conversation. |
 | `PLUMADEN_TRUSTED_PAYOUT_ADDRESSES` | No | Comma-separated allowlist; the agent refuses to pay anyone else. |
 | `PLUMADEN_ALLOW_UNKNOWN_ASSETS` | No | Off by default. Leave it off. |
+| `PLUMADEN_X402_PROTOCOL` | No | `avm_v2` (default) sends the standard x402 v2 `PAYMENT-SIGNATURE` header; `legacy` sends `X-Payment`. Anything else stops the server at startup. |
 
 ## Capability matrix
 

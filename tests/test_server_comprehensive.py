@@ -55,6 +55,9 @@ def client():
         base_url="https://api.example.com/api/v1/",
         api_token="test-token",
         receipt_file=None,
+        # These tests assert on the legacy signer (create_x_payment_header). The default
+        # is avm_v2; TestDefaultProtocol covers it.
+        protocol_version="legacy",
     )
 
 

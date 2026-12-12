@@ -3,6 +3,21 @@
 All notable changes to `plumaden-mcp`. The release workflow refuses to publish a
 version with no dated entry here.
 
+## 0.1.2 — unreleased
+
+- Auto-pay sends the standard x402 v2 `PAYMENT-SIGNATURE` header by default
+  (`protocol_version="avm_v2"`). The signed transaction and its resource-binding
+  note are unchanged, and Plumaden accepts both formats. Set
+  `PLUMADEN_X402_PROTOCOL=legacy` to keep sending `X-Payment`; any other value
+  stops the server at startup.
+- `plumaden_check_payment` treats `settlement_failed` as paid (the buyer has the
+  post; only the creator payout failed), and its description says to poll until
+  `is_complete`: refunded, expired, failed and cancelled end polling too.
+- `plumaden_delete_post` and the publishing guide say that deleting removes
+  buyers' access, that Plumaden refuses a delete while a payment could still
+  land, and that `plumaden_edit_post` with `status="delisted"` takes a post down
+  while buyers keep it.
+
 ## 0.1.1 — 2026-12-05
 
 Security and payment-safety fixes from an audit.

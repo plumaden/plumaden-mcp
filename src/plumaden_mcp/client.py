@@ -360,7 +360,7 @@ class PlumadenClient:
         cache_max_items: int = DEFAULT_CACHE_MAX_ITEMS,
         max_purchase_history: int = DEFAULT_MAX_PURCHASE_HISTORY,
         receipt_file: str | None = DEFAULT_RECEIPT_FILE,
-        protocol_version: str = "legacy",
+        protocol_version: str = "avm_v2",
     ):
         """
         Initialize client.
@@ -387,12 +387,12 @@ class PlumadenClient:
             cache_ttl_seconds: Content cache entry TTL
             cache_max_items: Maximum cached posts before eviction
             max_purchase_history: Maximum purchase records retained in memory
-            protocol_version: x402 protocol flavor to use. "legacy" (default)
-                sends the original `X-Payment` header and reads
-                `X-Payment-Response`. "avm_v2" sends the canonical
-                `PAYMENT-SIGNATURE` header and reads `PAYMENT-RESPONSE`
-                (with `X-Payment-Response` as a fallback). The Plumaden
-                server accepts both concurrently.
+            protocol_version: x402 protocol flavor to use. "avm_v2" (default)
+                sends the canonical `PAYMENT-SIGNATURE` header; "legacy" sends
+                the original `X-Payment` header. Both carry the same signed,
+                resource-bound transaction, and the Plumaden server accepts
+                both concurrently. The receipt is read from `X-Payment-Response`
+                (the only header with `accessToken`), then `PAYMENT-RESPONSE`.
         """
         if protocol_version not in {"legacy", "avm_v2"}:
             raise ValueError(
