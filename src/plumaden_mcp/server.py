@@ -453,6 +453,12 @@ def create_server(
     if max_session_spend is None:
         max_session_spend = os.environ.get("PLUMADEN_MAX_SESSION_SPEND") or None
     allow_unknown_assets = _to_bool(os.environ.get("PLUMADEN_ALLOW_UNKNOWN_ASSETS"), default=False)
+    # x402 wire flavor for auto-pay: the spec's v2 by default; "legacy" is the escape hatch.
+    protocol_version = (os.environ.get("PLUMADEN_X402_PROTOCOL") or "avm_v2").strip().lower()
+    if protocol_version not in ("avm_v2", "legacy"):
+        raise ValueError(
+            f"PLUMADEN_X402_PROTOCOL must be 'avm_v2' or 'legacy', got {protocol_version!r}"
+        )
 
     # Optional payout-address allowlist (comma-separated) — when set, the client refuses to
     # pay a 402 whose payTo is not on the list.
@@ -479,6 +485,7 @@ def create_server(
         max_session_spend=max_session_spend,
         allow_unknown_assets=allow_unknown_assets,
         trusted_payout_addresses=trusted_payout_addresses,
+        protocol_version=protocol_version,
     )
 
     # Build capability summary for instructions
@@ -542,7 +549,9 @@ def create_server(
         "- After reading content, rate it with plumaden_rate (1-5 stars).\n"
         "- Do not retry purchases that fail due to price exceeding the cap.\n"
         "- Use plumaden_my_posts to see your published content, plumaden_edit_post\n"
-        "  and plumaden_delete_post for error recovery.\n"
+        "  (status='delisted' takes a post off sale; buyers keep it) to manage posts.\n"
+        "- plumaden_delete_post is permanent and removes buyers' access: confirm\n"
+        "  with the user first, and prefer delisting a post that has sold.\n"
     )
 
     # Create MCP server
@@ -785,8 +794,9 @@ def create_server(
             description=(
                 "Check the status of a pending manual payment intent. "
                 "Use after plumaden_purchase returns a QR code / payment intent. "
-                "Poll this until status is 'paid' or 'settled', then use "
-                "plumaden_read to fetch the unlocked content."
+                "Poll this until is_complete is true. 'paid' or 'settled' means the "
+                "content is unlocked: use plumaden_read to fetch it. 'refunded', "
+                "'expired', 'failed' or 'cancelled' means it is not: stop polling."
             ),
             annotations=ToolAnnotations(
                 title="Check payment status",
@@ -1185,7 +1195,14 @@ def create_server(
         ),
         Tool(
             name=TOOL_DELETE_POST,
-            description="Permanently delete a post you authored. This cannot be undone.",
+            description=(
+                "Permanently delete a post you authored. This cannot be undone, and "
+                "anyone who bought the post loses access to it. Plumaden refuses the "
+                "delete while a payment for the post could still land or be granted. "
+                "To take a published post down while its buyers keep reading it, use "
+                "plumaden_edit_post with status='delisted' instead (reversible). "
+                "Confirm with the user before deleting."
+            ),
             annotations=ToolAnnotations(
                 title="Delete post",
                 readOnlyHint=False,
@@ -1965,7 +1982,7 @@ async def handle_check_payment(client: PlumadenClient, arguments: dict[str, Any]
     """Handle check_payment action — poll a payment intent's status.
 
     After a manual QR payment, the agent calls this to check if the
-    user has completed the payment. Once status is 'paid' or 'settled',
+    user has completed the payment. Once is_complete is true ('paid'/'settled' unlock; refunded, expired, failed and cancelled do not),
     the agent can call plumaden_read to fetch the unlocked content.
     """
     intent_id = (arguments.get("intent_id") or "").strip()
@@ -2010,7 +2027,8 @@ async def handle_check_payment(client: PlumadenClient, arguments: dict[str, Any]
     paid_at = status_data.get("paid_at")
     post_slug = status_data.get("post_slug")
 
-    if intent_status in ("paid", "settled"):
+    # settlement_failed: the buyer paid and has access; only the creator payout failed.
+    if intent_status in ("paid", "settled", "settlement_failed"):
         return _result(
             f"Payment confirmed! Status: {intent_status}\n"
             f"Paid at: {paid_at}\n\n"

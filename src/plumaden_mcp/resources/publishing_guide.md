@@ -109,4 +109,10 @@ every subscriber.
 - `plumaden_my_posts` lists your posts including drafts.
 - `plumaden_edit_post` fixes content, tags, pricing, status, or `canonical_url`.
   `published_at` cannot be changed after creation.
-- `plumaden_delete_post` is permanent.
+- To take a published post down, prefer `plumaden_edit_post` with
+  `status: "delisted"`: it leaves feeds, search and checkout, but anyone who
+  bought it keeps reading it, and `status: "published"` relists it without
+  notifying subscribers.
+- `plumaden_delete_post` is permanent: it cannot be undone and buyers lose
+  access. Plumaden refuses it while a payment for the post could still land or
+  be granted (delist instead). Confirm with the user before deleting.

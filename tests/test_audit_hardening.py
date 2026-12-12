@@ -305,3 +305,25 @@ class TestEditPostValidation:
         )
         assert not result.isError
         mock_client.update_post.assert_called_once()
+
+
+class TestX402ProtocolSetting:
+    """PLUMADEN_X402_PROTOCOL picks the auto-pay wire format; avm_v2 unless set."""
+
+    def _client_kwargs(self, env):
+        target = f"{create_server.__module__}.PlumadenClient"
+        with patch.dict(os.environ, env, clear=True), patch(target) as client_cls:
+            create_server(base_url=BASE)
+        return client_cls.call_args.kwargs
+
+    def test_defaults_to_avm_v2(self):
+        assert self._client_kwargs({})["protocol_version"] == "avm_v2"
+
+    def test_legacy_is_the_escape_hatch(self):
+        kwargs = self._client_kwargs({"PLUMADEN_X402_PROTOCOL": " Legacy "})
+        assert kwargs["protocol_version"] == "legacy"
+
+    def test_a_typo_fails_closed(self):
+        with patch.dict(os.environ, {"PLUMADEN_X402_PROTOCOL": "v1"}, clear=True):
+            with pytest.raises(ValueError, match="PLUMADEN_X402_PROTOCOL"):
+                create_server(base_url=BASE)

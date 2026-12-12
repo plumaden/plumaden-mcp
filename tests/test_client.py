@@ -33,6 +33,9 @@ def client():
         base_url="https://api.example.com/api/v1/",
         api_token="test-token",
         receipt_file=None,
+        # These tests assert on the legacy signer (create_x_payment_header). The default
+        # is avm_v2; TestDefaultProtocol covers it.
+        protocol_version="legacy",
     )
 
 
@@ -972,6 +975,18 @@ class TestPurchase:
 
 class TestPurchaseV2:
     """Tests for the AVM x402 v2 purchase path (PAYMENT-SIGNATURE header)."""
+
+    def test_default_protocol_is_avm_v2(self):
+        client = PlumadenClient(base_url="https://api.example.com/api/v1/", receipt_file=None)
+        assert client.protocol_version == "avm_v2"
+
+    def test_unknown_protocol_is_refused(self):
+        with pytest.raises(ValueError, match="protocol_version"):
+            PlumadenClient(
+                base_url="https://api.example.com/api/v1/",
+                receipt_file=None,
+                protocol_version="v3",
+            )
 
     @responses.activate
     def test_v2_client_sends_payment_signature_header(self, mock_wallet):
@@ -1924,6 +1939,8 @@ class TestPendingPaymentSafety:
     def _client(self, mock_wallet, **kwargs):
         kwargs.setdefault("receipt_file", None)
         kwargs.setdefault("max_auto_pay", "ALGO:100")
+        # The journal is protocol-agnostic; these assert on the legacy signer.
+        kwargs.setdefault("protocol_version", "legacy")
         client = PlumadenClient(base_url=self.BASE, **kwargs)
         client.wallet = mock_wallet
         return client
@@ -1949,6 +1966,30 @@ class TestPendingPaymentSafety:
             },
             status=200,
         )
+
+    @responses.activate
+    def test_lost_v2_response_journals_the_payment_signature_for_replay(self, mock_wallet):
+        """Under the avm_v2 default the journal keeps the PAYMENT-SIGNATURE header to replay."""
+        mock_wallet.create_v2_payment_signature_header.return_value = SignedPaymentHeader(
+            "v2hdr", tx_id="TX-LOST-V2"
+        )
+        client = self._client(mock_wallet, protocol_version="avm_v2")
+        self._mock_402_and_requirements()
+        responses.add(
+            responses.GET,
+            f"{self.BASE}posts/x/",
+            body=requests.ConnectionError("connection dropped"),
+        )
+
+        result = client.purchase("x")
+
+        assert result.error_code == "payment_submit_uncertain"
+        pending = client.get_pending_payment("x")
+        assert pending is not None
+        assert pending["tx_id"] == "TX-LOST-V2"
+        assert pending["payment_header_name"] == "PAYMENT-SIGNATURE"
+        assert pending["payment_header_value"] == "v2hdr"
+        mock_wallet.create_x_payment_header.assert_not_called()
 
     @responses.activate
     def test_lost_response_records_pending_payment(self, mock_wallet):
@@ -2180,6 +2221,7 @@ class TestPendingPaymentSafety:
             wallet=mock_wallet,
             max_auto_pay="ALGO:100",
             receipt_file=str(receipt_file),
+            protocol_version="legacy",
         )
         self._mock_402_and_requirements()
         post_body = {
@@ -2231,6 +2273,7 @@ class TestPendingPaymentSafety:
             wallet=mock_wallet,
             max_auto_pay="ALGO:100",
             receipt_file=str(receipt_file),
+            protocol_version="legacy",
         )
         mock_wallet.create_x_payment_header.reset_mock()
         responses.add(
