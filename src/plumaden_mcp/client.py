@@ -31,6 +31,7 @@ from .wallet import (
     ALGORAND_TESTNET_CAIP2,
     AlgorandWallet,
     is_valid_algorand_address,
+    signed_payment_lapsed,
 )
 
 # Canonical asset registry, mirroring the assets Plumaden's server accepts. The client
@@ -187,7 +188,8 @@ DEFAULT_AUTHOR_CACHE_TTL_SECONDS = 300
 
 # Compatibility timeout only for old intent records that carry neither a
 # durable intent id nor a replayable signed transaction. Post-payment journal
-# entries never age out into replacement charges.
+# entries never age out: one is dropped only when the chain proves that its
+# signed transaction never landed and no longer can.
 LEGACY_PENDING_RECORD_TTL_SECONDS = 900
 PAID_INTENT_STATUSES = frozenset({"paid", "settled", "settlement_failed"})
 CLOSED_UNPAID_INTENT_STATUSES = frozenset({"cancelled", "expired", "failed"})
@@ -812,6 +814,25 @@ class PlumadenClient:
                 except PaymentJournalError:
                     self._pending_payments[slug] = previous
                     raise
+
+    def _release_lapsed_payments(self) -> None:
+        """Drop held payments that the chain proves never landed and no longer can.
+
+        A held payment blocks its post and counts against the session budget, so
+        without this one that the server refused would do both for ever. A payment
+        for an intent is not judged here: only the intent's status settles it.
+        """
+        for slug, record in list(self._pending_payments.items()):
+            if record.get("intent_id"):
+                continue
+            if signed_payment_lapsed(str(record.get("payment_header_value") or "")):
+                self._clear_pending_payment(slug)
+                logger.info(
+                    "Released the held payment for %s (tx %s): it never reached the chain "
+                    "and its signature has expired",
+                    slug,
+                    record.get("tx_id"),
+                )
 
     def get_pending_payment(self, slug: str) -> dict[str, Any] | None:
         """Get the unresolved payment record for a slug, if any."""
@@ -1774,7 +1795,7 @@ class PlumadenClient:
                     error=(
                         "Payment returned content without an anonymous access receipt. "
                         "The signed transaction remains pending for recovery; a replacement "
-                        "payment will not be signed."
+                        "is never signed while this one could still land."
                     ),
                     tx_id=tx_id,
                 )
@@ -1795,7 +1816,8 @@ class PlumadenClient:
                     error=(
                         "Payment succeeded, but its local recovery record could not be "
                         "committed. The signed transaction remains pending and will be "
-                        "replayed on retry; no replacement payment will be signed."
+                        "replayed on retry; a replacement is never signed while this one "
+                        "could still land."
                     ),
                     tx_id=tx_id,
                 )
@@ -1809,8 +1831,12 @@ class PlumadenClient:
 
         # Once a signed transaction has crossed the wire, an HTTP error is not
         # proof that funds did not move. Retain and replay the exact same signed
-        # bytes indefinitely; never age the record into a replacement charge.
+        # bytes until the chain proves they lapsed (_release_lapsed_payments).
         tx_ref = signed_tx_id or "unknown"
+        try:
+            reason = str(response.json().get("error") or "")[:200]
+        except (AttributeError, ValueError):
+            reason = ""
         return PurchaseResult(
             success=False,
             error_code=(
@@ -1820,9 +1846,11 @@ class PlumadenClient:
             ),
             error=(
                 f"The submitted payment for '{slug}' (tx {tx_ref}) is not yet "
-                f"recoverable (server status {response.status_code}). The exact signed "
-                "transaction is retained and will be replayed on retry; a replacement "
-                "payment will not be signed."
+                f"recoverable (server status {response.status_code}"
+                f"{f', and it said: {reason!r}' if reason else ''}). The exact signed "
+                "transaction is retained and will be replayed on retry. Once the chain "
+                "shows that it never arrived and has expired, about an hour after "
+                "signing, the post can be bought again."
             ),
             tx_id=signed_tx_id,
         )
@@ -2007,8 +2035,16 @@ class PlumadenClient:
                 amount_paid=Decimal("0"),
             )
 
-        # Re-submit the exact durable signed transaction. Never expire this
-        # recovery anchor into a newly signed replacement payment.
+        # Re-submit the exact durable signed transaction. Only proof that it can
+        # never move money lets go of this recovery anchor.
+        try:
+            self._release_lapsed_payments()
+        except PaymentJournalError:
+            return PurchaseResult(
+                success=False,
+                error="Could not commit local payment recovery state.",
+                error_code="payment_journal_commit_failed",
+            )
         pending = self._pending_payments.get(slug)
         if pending is not None:
             return self._replay_pending_post_payment(slug, pending)

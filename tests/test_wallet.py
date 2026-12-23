@@ -348,3 +348,93 @@ class TestWalletBalances:
 
         wallet = AlgorandWallet(mnemonic_phrase="test " * 25)
         assert wallet.get_asset_balance_units(31566704) == 0
+
+
+class TestSignedPaymentLapsed:
+    """A held payment is let go only when the chain proves it can never move money."""
+
+    LAST_VALID = 1_500
+
+    def _header(self, *, protocol="v2", genesis_hash=None):
+        from algosdk import account, transaction
+
+        from plumaden_mcp import wallet as wallet_module
+
+        key, address = account.generate_account()
+        params = transaction.SuggestedParams(
+            fee=1000,
+            first=500,
+            last=self.LAST_VALID,
+            gh=genesis_hash or wallet_module.ALGORAND_TESTNET_CAIP2.removeprefix("algorand:"),
+            flat_fee=True,
+        )
+        with patch.object(wallet_module.AlgorandWallet, "_get_algod_client") as algod_client:
+            algod_client.return_value.suggested_params.return_value = params
+            wallet = wallet_module.AlgorandWallet(network="testnet")
+            wallet._private_key, wallet._address = key, address
+            create = (
+                wallet.create_v2_payment_signature_header
+                if protocol == "v2"
+                else wallet.create_x_payment_header
+            )
+            return create(receiver=address, amount_microalgos=1)
+
+    def _lapsed(self, header, **answer):
+        from plumaden_mcp.wallet import signed_payment_lapsed
+
+        with patch("plumaden_mcp.wallet.indexer.IndexerClient") as client:
+            client.return_value.search_transactions.configure_mock(**answer)
+            return signed_payment_lapsed(str(header)), client
+
+    @pytest.mark.parametrize("protocol", ["v2", "legacy"])
+    def test_expired_and_unknown_to_the_chain(self, protocol):
+        header = self._header(protocol=protocol)
+
+        lapsed, client = self._lapsed(
+            header, return_value={"current-round": self.LAST_VALID + 1, "transactions": []}
+        )
+
+        assert lapsed is True
+        client.assert_called_once_with("", "https://testnet-idx.algonode.cloud")
+        assert client.return_value.search_transactions.call_args.kwargs["txid"] == header.tx_id
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            pytest.param(
+                {"return_value": {"current-round": 1_500, "transactions": []}},
+                id="still-valid",
+            ),
+            pytest.param(
+                {"return_value": {"current-round": 9_999, "transactions": [{"id": "TX"}]}},
+                id="landed",
+            ),
+            pytest.param({"return_value": {"current-round": 9_999}}, id="no-list"),
+            pytest.param({"return_value": {"transactions": []}}, id="no-round"),
+            pytest.param({"side_effect": OSError("down")}, id="lookup-failed"),
+        ],
+    )
+    def test_anything_short_of_proof_keeps_the_hold(self, answer):
+        assert self._lapsed(self._header(), **answer)[0] is False
+
+    def test_the_payments_own_network_is_asked(self):
+        """A wallet since moved to another network must not judge this payment by that chain."""
+        from plumaden_mcp.wallet import ALGORAND_MAINNET_CAIP2
+
+        proof = {"return_value": {"current-round": 9_999, "transactions": []}}
+
+        mainnet = self._header(genesis_hash=ALGORAND_MAINNET_CAIP2.removeprefix("algorand:"))
+        _, client = self._lapsed(mainnet, **proof)
+        client.assert_called_once_with("", "https://mainnet-idx.algonode.cloud")
+
+        elsewhere = self._header(genesis_hash=base64.b64encode(b"x" * 32).decode())
+        lapsed, client = self._lapsed(elsewhere, **proof)
+        assert lapsed is False
+        client.assert_not_called()
+
+    @pytest.mark.parametrize("header", ["", "not base64", base64.b64encode(b"{}").decode()])
+    def test_records_without_a_signed_payment_are_kept(self, header):
+        lapsed, client = self._lapsed(header)
+
+        assert lapsed is False
+        client.assert_not_called()

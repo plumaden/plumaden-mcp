@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 # Check for algosdk
 try:
     from algosdk import account, encoding, mnemonic, transaction
-    from algosdk.v2client import algod
+    from algosdk.v2client import algod, indexer
 
     ALGOSDK_AVAILABLE = True
 except ImportError:
@@ -29,6 +29,12 @@ except ImportError:
 # CAIP-2 network identifiers for Algorand (the same ids Plumaden's server uses).
 ALGORAND_MAINNET_CAIP2 = "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8="
 ALGORAND_TESTNET_CAIP2 = "algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI="
+
+# Keyed by genesis hash, which is how a signed transaction names its network.
+_INDEXER_URLS = {
+    ALGORAND_MAINNET_CAIP2.removeprefix("algorand:"): "https://mainnet-idx.algonode.cloud",
+    ALGORAND_TESTNET_CAIP2.removeprefix("algorand:"): "https://testnet-idx.algonode.cloud",
+}
 
 
 def normalize_network(network: str | None) -> str:
@@ -58,6 +64,35 @@ def is_valid_algorand_address(address: str) -> bool:
     try:
         return bool(encoding.is_valid_address(address))
     except Exception:
+        return False
+
+
+def signed_payment_lapsed(header_value: str) -> bool:
+    """Whether the chain proves that a signed payment never landed and no longer can.
+
+    ``header_value`` is a payment header made by :class:`AlgorandWallet`. One indexer
+    answer has to show both facts: it has read past the transaction's last valid round,
+    and it has no record of the transaction. Anything short of that proof is ``False``,
+    because the caller pays again on ``True``.
+    """
+    if not ALGOSDK_AVAILABLE or not header_value:
+        return False
+    try:
+        envelope = json.loads(base64.b64decode(header_value))
+        if "transactions" in envelope:
+            [signed] = envelope["transactions"]
+        else:
+            [signed] = envelope["payload"]["paymentGroup"]
+        txn = encoding.msgpack_decode(signed).transaction
+        url = _INDEXER_URLS.get(txn.genesis_hash)
+        if url is None:
+            return False
+        answer = indexer.IndexerClient("", url).search_transactions(txid=txn.get_txid(), timeout=10)
+        return bool(
+            answer["transactions"] == [] and int(answer["current-round"]) > txn.last_valid_round
+        )
+    except Exception as exc:
+        logger.warning("Could not check whether a held payment lapsed: %s", exc)
         return False
 
 

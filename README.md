@@ -110,7 +110,8 @@ the whole point of the pattern: a small float, and a cap.
 `~/.plumaden/` holds receipt tokens (each re-opens a bought post, like a bearer
 token) and signed payments still pending. Keep it private, and don't delete it
 to reset the budget: the pending records are what stop a payment being made
-twice.
+twice. A payment that was refused after signing is dropped by itself once its
+signature has expired, about an hour later, and the post can be bought again.
 
 Skip the wallet entirely and purchases fall back to a QR code you approve in
 Pera or Defly. Slower per purchase, and your keys never leave your phone.

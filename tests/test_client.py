@@ -2183,6 +2183,111 @@ class TestPendingPaymentSafety:
         mock_wallet.create_x_payment_header.assert_not_called()
 
     @responses.activate
+    def test_refused_payment_can_be_bought_again_once_it_has_lapsed(self, mock_wallet, tmp_path):
+        """A payment the server refused must not block the post, or the budget, for ever."""
+        mock_wallet.create_x_payment_header.return_value = SignedPaymentHeader(
+            "first", tx_id="TX-REFUSED"
+        )
+        receipt_file = tmp_path / "receipts.json"
+        client = self._client(
+            mock_wallet, receipt_file=str(receipt_file), max_session_spend="ALGO:5"
+        )
+        self._mock_402_and_requirements()
+        responses.add(
+            responses.GET,
+            f"{self.BASE}posts/x/",
+            json={
+                "error": "Daily spend cap exceeded for this API key.",
+                "code": "api_key_spend_cap_exceeded",
+            },
+            status=402,
+        )
+        refused = client.purchase("x")
+        assert refused.error_code == "pending_payment_unresolved"
+        assert "Daily spend cap exceeded" in refused.error
+
+        # The hold survives a restart, and holds while the signature still works.
+        client = self._client(
+            mock_wallet, receipt_file=str(receipt_file), max_session_spend="ALGO:5"
+        )
+        with patch("plumaden_mcp.client.signed_payment_lapsed", return_value=False) as lapsed:
+            assert client.purchase("x").error_code == "pending_payment_unresolved"
+        lapsed.assert_called_once_with("first")
+        assert mock_wallet.create_x_payment_header.call_count == 1
+
+        responses.reset()
+        self._mock_402_and_requirements()
+        responses.add(
+            responses.GET,
+            f"{self.BASE}posts/x/",
+            json={
+                "id": 1,
+                "slug": "x",
+                "title": "X",
+                "content_html": "<p>full</p>",
+                "teaser_html": "<p>t</p>",
+                "author": {"handle": "a"},
+                "is_premium": True,
+                "can_view_full": True,
+            },
+            headers={
+                "X-Payment-Response": json.dumps({"txId": "TX-SECOND", "accessToken": "receipt"})
+            },
+            status=200,
+        )
+        mock_wallet.create_x_payment_header.return_value = SignedPaymentHeader(
+            "second", tx_id="TX-SECOND"
+        )
+        with patch("plumaden_mcp.client.signed_payment_lapsed", return_value=True):
+            bought = client.purchase("x")
+
+        assert bought.success
+        assert bought.tx_id == "TX-SECOND"
+        assert client.get_pending_payment("x") is None
+        assert client.get_session_spending()["totals_by_asset"]["ALGO"] == 5.0
+
+    @responses.activate
+    def test_lapsed_payment_for_one_post_frees_the_budget_for_another(self, mock_wallet):
+        client = self._client(mock_wallet, max_session_spend="ALGO:5")
+        client._record_pending_payment(
+            "other",
+            "TX-REFUSED",
+            Decimal("5"),
+            "ALGO",
+            payment_header_name="X-Payment",
+            payment_header_value="other-header",
+            idempotency_key="key",
+        )
+        self._mock_402_and_requirements()
+
+        with patch("plumaden_mcp.client.signed_payment_lapsed", return_value=False):
+            assert client.purchase("x", confirm=False).error_code == "session_budget_exceeded"
+        with patch("plumaden_mcp.client.signed_payment_lapsed", return_value=True):
+            assert client.purchase("x", confirm=False).error_code == "confirmation_required"
+
+        assert client.get_pending_payment("other") is None
+
+    @responses.activate
+    def test_an_intent_payment_is_never_released_as_lapsed(self, mock_wallet):
+        """Only its intent's status settles it, whatever else the record carries."""
+        client = self._client(mock_wallet)
+        client._record_pending_payment(
+            "tribe:builders",
+            "TX-INTENT",
+            Decimal("5"),
+            "ALGO",
+            intent_id="intent-1",
+            payment_header_name="X-Payment",
+            payment_header_value="intent-header",
+        )
+        self._mock_402_and_requirements()
+
+        with patch("plumaden_mcp.client.signed_payment_lapsed", return_value=True):
+            client.purchase("x", confirm=False)
+
+        assert client.get_pending_payment("tribe:builders") is not None
+
+    @responses.activate
     def test_journal_failure_before_submit_never_crosses_wire(self, mock_wallet, tmp_path):
         """Signing is harmless; submission waits for a durable pending anchor."""
         mock_wallet.create_x_payment_header.return_value = SignedPaymentHeader(
