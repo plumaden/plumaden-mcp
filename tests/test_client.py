@@ -2268,6 +2268,26 @@ class TestPendingPaymentSafety:
         assert client.get_pending_payment("other") is None
 
     @responses.activate
+    def test_an_intent_payment_is_never_released_as_lapsed(self, mock_wallet):
+        """Only its intent's status settles it, whatever else the record carries."""
+        client = self._client(mock_wallet)
+        client._record_pending_payment(
+            "tribe:builders",
+            "TX-INTENT",
+            Decimal("5"),
+            "ALGO",
+            intent_id="intent-1",
+            payment_header_name="X-Payment",
+            payment_header_value="intent-header",
+        )
+        self._mock_402_and_requirements()
+
+        with patch("plumaden_mcp.client.signed_payment_lapsed", return_value=True):
+            client.purchase("x", confirm=False)
+
+        assert client.get_pending_payment("tribe:builders") is not None
+
+    @responses.activate
     def test_journal_failure_before_submit_never_crosses_wire(self, mock_wallet, tmp_path):
         """Signing is harmless; submission waits for a durable pending anchor."""
         mock_wallet.create_x_payment_header.return_value = SignedPaymentHeader(

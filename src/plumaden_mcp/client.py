@@ -819,11 +819,20 @@ class PlumadenClient:
         """Drop held payments that the chain proves never landed and no longer can.
 
         A held payment blocks its post and counts against the session budget, so
-        without this one that the server refused would do both for ever.
+        without this one that the server refused would do both for ever. A payment
+        for an intent is not judged here: only the intent's status settles it.
         """
         for slug, record in list(self._pending_payments.items()):
+            if record.get("intent_id"):
+                continue
             if signed_payment_lapsed(str(record.get("payment_header_value") or "")):
                 self._clear_pending_payment(slug)
+                logger.info(
+                    "Released the held payment for %s (tx %s): it never reached the chain "
+                    "and its signature has expired",
+                    slug,
+                    record.get("tx_id"),
+                )
 
     def get_pending_payment(self, slug: str) -> dict[str, Any] | None:
         """Get the unresolved payment record for a slug, if any."""
@@ -1786,7 +1795,7 @@ class PlumadenClient:
                     error=(
                         "Payment returned content without an anonymous access receipt. "
                         "The signed transaction remains pending for recovery; a replacement "
-                        "payment will not be signed."
+                        "is never signed while this one could still land."
                     ),
                     tx_id=tx_id,
                 )
@@ -1807,7 +1816,8 @@ class PlumadenClient:
                     error=(
                         "Payment succeeded, but its local recovery record could not be "
                         "committed. The signed transaction remains pending and will be "
-                        "replayed on retry; no replacement payment will be signed."
+                        "replayed on retry; a replacement is never signed while this one "
+                        "could still land."
                     ),
                     tx_id=tx_id,
                 )
@@ -1837,9 +1847,10 @@ class PlumadenClient:
             error=(
                 f"The submitted payment for '{slug}' (tx {tx_ref}) is not yet "
                 f"recoverable (server status {response.status_code}"
-                f"{f': {reason}' if reason else ''}). The exact signed transaction is "
-                "retained and will be replayed on retry. If it never reaches the chain, "
-                "the post can be bought again about an hour after signing."
+                f"{f', and it said: {reason!r}' if reason else ''}). The exact signed "
+                "transaction is retained and will be replayed on retry. Once the chain "
+                "shows that it never arrived and has expired, about an hour after "
+                "signing, the post can be bought again."
             ),
             tx_id=signed_tx_id,
         )
