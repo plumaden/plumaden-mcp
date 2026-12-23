@@ -3,6 +3,16 @@
 All notable changes to `plumaden-mcp`. The release workflow refuses to publish a
 version with no dated entry here.
 
+## 0.1.3 — unreleased
+
+- A payment the server refused after it was signed, for example at a daily spend
+  cap, no longer blocks that post for good. The hold is dropped once the chain
+  proves that the payment never landed and its signature has expired, about an
+  hour after signing. Until then a retry still replays the same signed payment,
+  so a post is never paid for twice.
+- The error for a refused payment includes the server's reason.
+- The release workflow runs actions pinned to a commit.
+
 ## 0.1.2 — 2026-12-12
 
 - Auto-pay sends the standard x402 v2 `PAYMENT-SIGNATURE` header by default
