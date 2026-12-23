@@ -2059,14 +2059,18 @@ async def handle_check_payment(client: PlumadenClient, arguments: dict[str, Any]
         )
 
     if is_expired:
+        # No next_action: it depends on the user's answer. Plumaden still puts a late
+        # payment through, so a new purchase could charge them twice.
         return _error(
-            "Payment intent has expired. Create a new purchase to try again.",
+            "This checkout expired before a payment arrived. Stop polling and ask the user "
+            "whether they sent it. If they did, do not start a new purchase: Plumaden looks "
+            "for late payments every hour, and a full one unlocks the content by itself. If "
+            "they did not, start a new purchase if they still want it.",
             data={
                 "action": "check_payment",
                 "intent_id": intent_id,
                 "status": "expired",
                 "is_complete": True,
-                "next_action": "plumaden_purchase",
             },
         )
 
