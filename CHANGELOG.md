@@ -11,6 +11,9 @@ version with no dated entry here.
   hour after signing. Until then a retry still replays the same signed payment,
   so a post is never paid for twice.
 - The error for a refused payment includes the server's reason.
+- `plumaden_check_payment` on an expired checkout tells the agent to ask the user
+  whether they already paid, instead of sending it to a new purchase. Plumaden
+  still puts a late payment through, so buying again could charge them twice.
 - The release workflow runs actions pinned to a commit.
 
 ## 0.1.2 — 2026-12-12

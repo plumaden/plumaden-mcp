@@ -700,7 +700,7 @@ class TestHandleCheckPayment:
 
     @pytest.mark.asyncio
     async def test_check_payment_expired(self, mock_client):
-        """Expired intent returns error with repurchase guidance."""
+        """An expired checkout never sends the agent straight to a second payment."""
         mock_client.trigger_intent_verification.return_value = {"status": "expired"}
         mock_client.check_intent_status.return_value = {
             "status": "expired",
@@ -711,8 +711,9 @@ class TestHandleCheckPayment:
 
         assert result.isError is True
         assert "expired" in result.content[0].text.lower()
+        assert "If they did, do not start a new purchase" in result.content[0].text
         assert result.structuredContent["status"] == "expired"
-        assert result.structuredContent["next_action"] == "plumaden_purchase"
+        assert "next_action" not in result.structuredContent
 
     @pytest.mark.asyncio
     async def test_check_payment_missing_intent_id(self, mock_client):
