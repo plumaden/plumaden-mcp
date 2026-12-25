@@ -74,6 +74,8 @@ class TestWalletConfiguration:
             ("Mainnet", "mainnet"),
             (" MAINNET ", "mainnet"),
             (ALGORAND_MAINNET_CAIP2, "mainnet"),
+            ("algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k", "mainnet"),
+            ("algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDe", "testnet"),
             (None, "testnet"),
         ],
     )
