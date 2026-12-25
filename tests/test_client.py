@@ -1923,9 +1923,12 @@ class TestSpendGuardrails:
         assert "network" in result.error
 
     @responses.activate
-    def test_caip2_network_accepted(self, mock_wallet):
+    @pytest.mark.parametrize(
+        "network", [ALGORAND_TESTNET_CAIP2, "algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDe"]
+    )
+    def test_caip2_network_accepted(self, mock_wallet, network):
         client = self._client(mock_wallet, max_auto_pay=Decimal("100"))
-        self._mock_402(network=ALGORAND_TESTNET_CAIP2)
+        self._mock_402(network=network)
         result = client.purchase("x", confirm=False)
         assert "Confirmation required" in result.error
 

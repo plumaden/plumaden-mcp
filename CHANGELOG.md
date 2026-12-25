@@ -14,6 +14,10 @@ version with no dated entry here.
 - `plumaden_check_payment` on an expired checkout tells the agent to ask the user
   whether they already paid, instead of sending it to a new purchase. Plumaden
   still puts a late payment through, so buying again could charge them twice.
+- Reads Algorand's network id in the short form too: `algorand:` and the first 32
+  characters of the genesis hash, as CAIP-2 has it and as Plumaden's `PAYMENT-REQUIRED`
+  header now writes it. This covers `PLUMADEN_NETWORK` and a server's 402. Buying from
+  such a server already worked.
 - The release workflow runs actions pinned to a commit.
 
 ## 0.1.2 — 2026-12-12

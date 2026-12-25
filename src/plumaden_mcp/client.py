@@ -27,8 +27,7 @@ from urllib3.util.retry import Retry
 
 from . import __version__
 from .wallet import (
-    ALGORAND_MAINNET_CAIP2,
-    ALGORAND_TESTNET_CAIP2,
+    NETWORK_BY_CAIP2,
     AlgorandWallet,
     is_valid_algorand_address,
     signed_payment_lapsed,
@@ -167,12 +166,8 @@ def _decode_receipt_header(value: str) -> dict | None:
 
 def _normalize_algorand_network(value: str | None) -> str:
     """Normalize legacy names and CAIP-2 identifiers to 'mainnet'/'testnet'."""
-    text = (value or "").strip()
-    if text == ALGORAND_MAINNET_CAIP2:
-        return "mainnet"
-    if text == ALGORAND_TESTNET_CAIP2:
-        return "testnet"
-    return text.lower()
+    text = (value or "").strip().lower()
+    return NETWORK_BY_CAIP2.get(text, text)
 
 
 DEFAULT_RECEIPT_FILE = "~/.plumaden/receipts.json"

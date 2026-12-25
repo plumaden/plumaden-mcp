@@ -26,9 +26,21 @@ except ImportError:
     logger.warning("py-algorand-sdk not installed. Wallet features disabled.")
 
 
-# CAIP-2 network identifiers for Algorand (the same ids Plumaden's server uses).
+# Algorand's network ids, with the whole genesis hash.
 ALGORAND_MAINNET_CAIP2 = "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8="
 ALGORAND_TESTNET_CAIP2 = "algorand:SGO1GKSzyE7IEPItTxCByw9x8FmnrCDexi9/cOUJOiI="
+
+# Lower-cased id -> network. Servers may give either form: the whole genesis hash, or its
+# first 32 characters, the most a CAIP-2 reference may hold. This client sends the whole
+# hash, because Plumaden servers older than the short form read a short id as testnet.
+NETWORK_BY_CAIP2 = {
+    network_id.lower(): network
+    for network, whole in (
+        ("mainnet", ALGORAND_MAINNET_CAIP2),
+        ("testnet", ALGORAND_TESTNET_CAIP2),
+    )
+    for network_id in (whole, whole[: len("algorand:") + 32])
+}
 
 # Keyed by genesis hash, which is how a signed transaction names its network.
 _INDEXER_URLS = {
@@ -45,12 +57,10 @@ def normalize_network(network: str | None) -> str:
     CAIP-2 mainnet id must not sign with testnet parameters.
     """
     value = str(network or "testnet").strip()
-    lowered = value.lower()
-    if lowered in {"mainnet", ALGORAND_MAINNET_CAIP2.lower()}:
-        return "mainnet"
-    if lowered in {"testnet", ALGORAND_TESTNET_CAIP2.lower()}:
-        return "testnet"
-    raise ValueError(f"Unsupported Algorand network {value!r}: use 'testnet' or 'mainnet'")
+    name = NETWORK_BY_CAIP2.get(value.lower(), value.lower())
+    if name not in {"mainnet", "testnet"}:
+        raise ValueError(f"Unsupported Algorand network {value!r}: use 'testnet' or 'mainnet'")
+    return name
 
 
 def _legacy_network_to_caip2(network: str) -> str:
